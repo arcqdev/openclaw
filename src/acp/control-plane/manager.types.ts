@@ -5,6 +5,7 @@ import type {
   SessionAcpMeta,
   SessionEntry,
 } from "../../config/sessions/types.js";
+import type { AcpLifecycleHookOrigin } from "../../hooks/internal-hooks.js";
 import type { AcpRuntimeError } from "../runtime/errors.js";
 import { requireAcpRuntimeBackend } from "../runtime/registry.js";
 import {
@@ -55,6 +56,8 @@ export type AcpRunTurnInput = {
   requestId: string;
   signal?: AbortSignal;
   onEvent?: (event: AcpRuntimeEvent) => Promise<void> | void;
+  lifecycleOrigin?: AcpLifecycleHookOrigin;
+  lifecycleSource?: string;
 };
 
 export type AcpCloseSessionInput = {

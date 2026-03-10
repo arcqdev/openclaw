@@ -2,6 +2,7 @@ import type { OpenClawConfig } from "../../config/config.js";
 import { logVerbose } from "../../globals.js";
 import { normalizeAgentId } from "../../routing/session-key.js";
 import { isAcpSessionKey } from "../../sessions/session-key-utils.js";
+import { emitAcpLifecycleEvent } from "../lifecycle-hooks.js";
 import {
   AcpRuntimeError,
   toAcpRuntimeError,
@@ -677,6 +678,18 @@ export class AcpSessionManager {
       };
       this.activeTurnBySession.set(actorKey, activeTurn);
 
+      await emitAcpLifecycleEvent({
+        cfg: input.cfg,
+        sessionKey,
+        phase: "turn_started",
+        agentId: meta.agent,
+        backend: meta.backend,
+        requestId: input.requestId,
+        mode: input.mode,
+        source: input.lifecycleSource ?? "acp-manager.runTurn",
+        origin: input.lifecycleOrigin,
+      });
+
       let streamError: AcpRuntimeError | null = null;
       try {
         const combinedSignal =
@@ -703,6 +716,7 @@ export class AcpSessionManager {
         if (streamError) {
           throw streamError;
         }
+        const durationMs = Math.max(0, Date.now() - turnStartedAt);
         this.recordTurnCompletion({
           startedAt: turnStartedAt,
         });
@@ -711,6 +725,18 @@ export class AcpSessionManager {
           sessionKey,
           state: "idle",
           clearLastError: true,
+        });
+        await emitAcpLifecycleEvent({
+          cfg: input.cfg,
+          sessionKey,
+          phase: "turn_completed",
+          agentId: meta.agent,
+          backend: meta.backend,
+          requestId: input.requestId,
+          mode: input.mode,
+          durationMs,
+          source: input.lifecycleSource ?? "acp-manager.runTurn",
+          origin: input.lifecycleOrigin,
         });
       } catch (error) {
         const acpError = toAcpRuntimeError({
@@ -727,6 +753,20 @@ export class AcpSessionManager {
           sessionKey,
           state: "error",
           lastError: acpError.message,
+        });
+        await emitAcpLifecycleEvent({
+          cfg: input.cfg,
+          sessionKey,
+          phase: "error",
+          agentId: meta.agent,
+          backend: meta.backend,
+          requestId: input.requestId,
+          mode: input.mode,
+          durationMs: Math.max(0, Date.now() - turnStartedAt),
+          error: acpError.message,
+          reason: acpError.code,
+          source: input.lifecycleSource ?? "acp-manager.runTurn",
+          origin: input.lifecycleOrigin,
         });
         throw acpError;
       } finally {
@@ -1175,6 +1215,16 @@ export class AcpSessionManager {
           await cached.runtime.close({
             handle: cached.handle,
             reason: "idle-evicted",
+          });
+          await emitAcpLifecycleEvent({
+            cfg: params.cfg,
+            sessionKey: cached.handle.sessionKey,
+            phase: "stale_timeout",
+            agentId: cached.agent,
+            backend: cached.backend,
+            mode: cached.mode,
+            reason: "idle-evicted",
+            source: "acp-manager.evictIdleRuntimeHandles",
           });
         } catch (error) {
           logVerbose(

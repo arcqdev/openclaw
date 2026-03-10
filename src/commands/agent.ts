@@ -1,4 +1,5 @@
 import { getAcpSessionManager } from "../acp/control-plane/manager.js";
+import { emitAcpLifecycleEvent } from "../acp/lifecycle-hooks.js";
 import { resolveAcpAgentPolicyError, resolveAcpDispatchPolicyError } from "../acp/policy.js";
 import { toAcpRuntimeError } from "../acp/runtime/errors.js";
 import {
@@ -393,6 +394,13 @@ export async function agentCommand(
           mode: "prompt",
           requestId: runId,
           signal: opts.abortSignal,
+          lifecycleOrigin: {
+            channel: opts.channel,
+            to: opts.to,
+            accountId: opts.accountId,
+            threadId: opts.threadId,
+          },
+          lifecycleSource: "commands.agent.acp",
           onEvent: (event) => {
             if (event.type === "done") {
               stopReason = event.stopReason;
@@ -462,7 +470,7 @@ export async function agentCommand(
         },
       };
 
-      return await deliverAgentCommandResult({
+      const delivery = await deliverAgentCommandResult({
         cfg,
         deps,
         runtime,
@@ -472,6 +480,27 @@ export async function agentCommand(
         result,
         payloads,
       });
+      await emitAcpLifecycleEvent({
+        cfg,
+        sessionKey,
+        phase: "task_completed",
+        agentId: normalizeAgentId(
+          acpResolution.meta.agent || resolveAgentIdFromSessionKey(sessionKey),
+        ),
+        backend: acpResolution.meta.backend,
+        requestId: runId,
+        mode: "prompt",
+        durationMs: result.meta.durationMs,
+        stopReason,
+        source: "commands.agent.acp",
+        origin: {
+          channel: opts.channel,
+          to: opts.to,
+          accountId: opts.accountId,
+          threadId: opts.threadId,
+        },
+      });
+      return delivery;
     }
 
     let resolvedThinkLevel =

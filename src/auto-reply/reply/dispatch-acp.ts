@@ -1,4 +1,5 @@
 import { getAcpSessionManager } from "../../acp/control-plane/manager.js";
+import { emitAcpLifecycleEvent } from "../../acp/lifecycle-hooks.js";
 import { resolveAcpAgentPolicyError, resolveAcpDispatchPolicyError } from "../../acp/policy.js";
 import { formatAcpRuntimeErrorText } from "../../acp/runtime/error-text.js";
 import { toAcpRuntimeError } from "../../acp/runtime/errors.js";
@@ -284,12 +285,20 @@ export async function tryDispatchAcpReply(params: {
       throw agentPolicyError;
     }
 
+    const requestId = resolveAcpRequestId(params.ctx);
     await acpManager.runTurn({
       cfg: params.cfg,
       sessionKey,
       text: promptText,
       mode: "prompt",
-      requestId: resolveAcpRequestId(params.ctx),
+      requestId,
+      lifecycleOrigin: {
+        channel: params.ctx.OriginatingChannel ?? params.ctx.Surface ?? params.ctx.Provider,
+        to: params.ctx.OriginatingTo,
+        accountId: params.ctx.AccountId,
+        threadId: params.ctx.MessageThreadId,
+      },
+      lifecycleSource: "dispatch-acp",
       onEvent: async (event) => await projector.onEvent(event),
     });
 
@@ -338,6 +347,24 @@ export async function tryDispatchAcpReply(params: {
         }
       }
     }
+
+    await emitAcpLifecycleEvent({
+      cfg: params.cfg,
+      sessionKey,
+      phase: "task_completed",
+      agentId: resolvedAcpAgent,
+      backend: acpResolution.kind === "ready" ? acpResolution.meta.backend : undefined,
+      mode: "prompt",
+      durationMs: Date.now() - acpDispatchStartedAt,
+      stopReason: queuedFinal ? "delivered" : undefined,
+      source: "dispatch-acp",
+      origin: {
+        channel: params.ctx.OriginatingChannel ?? params.ctx.Surface ?? params.ctx.Provider,
+        to: params.ctx.OriginatingTo,
+        accountId: params.ctx.AccountId,
+        threadId: params.ctx.MessageThreadId,
+      },
+    });
 
     const counts = params.dispatcher.getQueuedCounts();
     counts.tool += routedCounts.tool;

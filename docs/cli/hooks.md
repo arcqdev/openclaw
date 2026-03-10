@@ -298,6 +298,18 @@ grep '"action":"new"' ~/.openclaw/logs/commands.log | jq .
 
 **See:** [command-logger documentation](/automation/hooks#command-logger)
 
+### acp-discord-lifecycle
+
+Posts ACP lifecycle notices back into Discord threads with parent-channel fallback.
+
+**Enable**:
+
+```bash
+openclaw hooks enable acp-discord-lifecycle
+```
+
+**See:** [acp-discord-lifecycle documentation](/automation/hooks#acp-discord-lifecycle)
+
 ### boot-md
 
 Runs `BOOT.md` when the gateway starts (after channels start).

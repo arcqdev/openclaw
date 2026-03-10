@@ -4,6 +4,7 @@ import {
   cleanupFailedAcpSpawn,
   type AcpSpawnRuntimeCloseHandle,
 } from "../../../acp/control-plane/spawn.js";
+import { emitAcpLifecycleEvent } from "../../../acp/lifecycle-hooks.js";
 import {
   isAcpEnabledByPolicy,
   resolveAcpAgentPolicyError,
@@ -243,6 +244,20 @@ async function cleanupFailedSpawn(params: {
   });
 }
 
+function resolveAcpLifecycleOrigin(params: HandleCommandsParams) {
+  const bindingContext = resolveAcpCommandBindingContext(params);
+  const toRaw =
+    (typeof params.ctx.OriginatingTo === "string" ? params.ctx.OriginatingTo : params.command.to) ??
+    params.ctx.To;
+  const to = typeof toRaw === "string" ? toRaw.trim() || undefined : undefined;
+  return {
+    channel: bindingContext.channel || undefined,
+    accountId: bindingContext.accountId || undefined,
+    to,
+    threadId: bindingContext.threadId,
+  };
+}
+
 export async function handleAcpSpawnAction(
   params: HandleCommandsParams,
   restTokens: string[],
@@ -360,6 +375,17 @@ export async function handleAcpSpawnAction(
     parts.push(`ℹ️ ${dispatchNote}`);
   }
 
+  await emitAcpLifecycleEvent({
+    cfg: params.cfg,
+    sessionKey,
+    phase: "session_started",
+    agentId: spawn.agentId,
+    backend: initializedBackend || initializedMeta?.backend,
+    mode: spawn.mode,
+    source: "commands-acp.spawn",
+    origin: resolveAcpLifecycleOrigin(params),
+  });
+
   return stopWithText(parts.join(" "));
 }
 
@@ -421,6 +447,7 @@ async function runAcpSteer(params: {
   sessionKey: string;
   instruction: string;
   requestId: string;
+  origin?: ReturnType<typeof resolveAcpLifecycleOrigin>;
 }): Promise<string> {
   const acpManager = getAcpSessionManager();
   let output = "";
@@ -431,6 +458,8 @@ async function runAcpSteer(params: {
     text: params.instruction,
     mode: "steer",
     requestId: params.requestId,
+    lifecycleOrigin: params.origin,
+    lifecycleSource: "commands-acp.steer",
     onEvent: (event) => {
       if (event.type !== "text_delta") {
         return;
@@ -511,6 +540,7 @@ export async function handleAcpSteerAction(
         sessionKey: target.sessionKey,
         instruction: parsed.value.instruction,
         requestId: `${resolveCommandRequestId(params)}:steer`,
+        origin: resolveAcpLifecycleOrigin(params),
       }),
     fallbackCode: "ACP_TURN_FAILED",
     fallbackMessage: "ACP steer failed before completion.",

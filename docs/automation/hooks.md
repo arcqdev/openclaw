@@ -41,12 +41,13 @@ The hooks system allows you to:
 
 ### Bundled Hooks
 
-OpenClaw ships with four bundled hooks that are automatically discovered:
+OpenClaw ships with five bundled hooks that are automatically discovered:
 
 - **💾 session-memory**: Saves session context to your agent workspace (default `~/.openclaw/workspace/memory/`) when you issue `/new`
 - **📎 bootstrap-extra-files**: Injects additional workspace bootstrap files from configured glob/path patterns during `agent:bootstrap`
 - **📝 command-logger**: Logs all command events to `~/.openclaw/logs/commands.log`
 - **🚀 boot-md**: Runs `BOOT.md` when the gateway starts (requires internal hooks enabled)
+- **🧵 acp-discord-lifecycle**: Posts ACP lifecycle notices back into the bound Discord thread, or falls back to the parent channel
 
 List available hooks:
 
@@ -643,6 +644,63 @@ grep '"action":"new"' ~/.openclaw/logs/commands.log | jq .
 
 ```bash
 openclaw hooks enable command-logger
+```
+
+### acp-discord-lifecycle
+
+Posts deterministic ACP lifecycle notices (`session_started`, `turn_started`, `turn_completed`, `task_completed`, `error`, `stale_timeout`) back into Discord.
+
+**Events**: `acp:lifecycle`
+
+**Enable**:
+
+```bash
+openclaw hooks enable acp-discord-lifecycle
+```
+
+**Config example**:
+
+```json
+{
+  "hooks": {
+    "internal": {
+      "enabled": true,
+      "entries": {
+        "acp-discord-lifecycle": {
+          "enabled": true,
+          "timeoutMs": 5000,
+          "phases": [
+            "session_started",
+            "turn_started",
+            "turn_completed",
+            "task_completed",
+            "error",
+            "stale_timeout"
+          ]
+        }
+      }
+    }
+  }
+}
+```
+
+**Routing behavior**:
+
+- Prefer the bound ACP Discord thread for the target session.
+- If thread delivery is unavailable, fall back to the originating Discord channel on the same account.
+- Hook delivery failures are logged and never crash the ACP flow.
+
+**Rollout**:
+
+1. Enable internal hooks and `acp-discord-lifecycle`.
+2. Start one ACP session from a Discord thread and confirm lifecycle notices stay in that thread.
+3. Test a non-thread Discord channel (or archived/deleted thread) and confirm fallback lands in the parent channel.
+
+**Rollback**:
+
+```bash
+openclaw hooks disable acp-discord-lifecycle
+openclaw gateway restart
 ```
 
 ### boot-md

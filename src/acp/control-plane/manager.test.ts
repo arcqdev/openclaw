@@ -9,11 +9,13 @@ const hoisted = vi.hoisted(() => {
   const readAcpSessionEntryMock = vi.fn();
   const upsertAcpSessionMetaMock = vi.fn();
   const requireAcpRuntimeBackendMock = vi.fn();
+  const emitAcpLifecycleEventMock = vi.fn(async (_params?: unknown) => {});
   return {
     listAcpSessionEntriesMock,
     readAcpSessionEntryMock,
     upsertAcpSessionMetaMock,
     requireAcpRuntimeBackendMock,
+    emitAcpLifecycleEventMock,
   };
 });
 
@@ -31,6 +33,10 @@ vi.mock("../runtime/registry.js", async (importOriginal) => {
       hoisted.requireAcpRuntimeBackendMock(backendId),
   };
 });
+
+vi.mock("../lifecycle-hooks.js", () => ({
+  emitAcpLifecycleEvent: (...args: unknown[]) => hoisted.emitAcpLifecycleEventMock(...args),
+}));
 
 const { AcpSessionManager } = await import("./manager.js");
 
@@ -151,6 +157,7 @@ describe("AcpSessionManager", () => {
     hoisted.readAcpSessionEntryMock.mockReset();
     hoisted.upsertAcpSessionMetaMock.mockReset().mockResolvedValue(null);
     hoisted.requireAcpRuntimeBackendMock.mockReset();
+    hoisted.emitAcpLifecycleEventMock.mockReset().mockResolvedValue(undefined);
   });
 
   it("marks ACP-shaped sessions without metadata as stale", () => {
@@ -380,6 +387,69 @@ describe("AcpSessionManager", () => {
     expect(runtimeState.ensureSession).toHaveBeenCalledTimes(1);
   });
 
+  it("emits ACP lifecycle phases for successful turns", async () => {
+    const runtimeState = createRuntime();
+    hoisted.requireAcpRuntimeBackendMock.mockReturnValue({
+      id: "acpx",
+      runtime: runtimeState.runtime,
+    });
+    hoisted.readAcpSessionEntryMock.mockReturnValue({
+      sessionKey: "agent:codex:acp:session-1",
+      storeSessionKey: "agent:codex:acp:session-1",
+      acp: readySessionMeta(),
+    });
+
+    const manager = new AcpSessionManager();
+    await manager.runTurn({
+      cfg: baseCfg,
+      sessionKey: "agent:codex:acp:session-1",
+      text: "hi",
+      mode: "prompt",
+      requestId: "r1",
+      lifecycleSource: "test",
+    });
+
+    expect(hoisted.emitAcpLifecycleEventMock).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ phase: "turn_started", requestId: "r1", source: "test" }),
+    );
+    expect(hoisted.emitAcpLifecycleEventMock).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ phase: "turn_completed", requestId: "r1", source: "test" }),
+    );
+  });
+
+  it("emits ACP error lifecycle phases for failed turns", async () => {
+    const runtimeState = createRuntime();
+    runtimeState.runTurn.mockImplementation(async function* () {
+      yield { type: "error" as const, message: "boom", code: "ACP_TURN_FAILED" };
+    });
+    hoisted.requireAcpRuntimeBackendMock.mockReturnValue({
+      id: "acpx",
+      runtime: runtimeState.runtime,
+    });
+    hoisted.readAcpSessionEntryMock.mockReturnValue({
+      sessionKey: "agent:codex:acp:session-1",
+      storeSessionKey: "agent:codex:acp:session-1",
+      acp: readySessionMeta(),
+    });
+
+    const manager = new AcpSessionManager();
+    await expect(
+      manager.runTurn({
+        cfg: baseCfg,
+        sessionKey: "agent:codex:acp:session-1",
+        text: "hi",
+        mode: "prompt",
+        requestId: "r1",
+      }),
+    ).rejects.toThrow("boom");
+
+    expect(hoisted.emitAcpLifecycleEventMock).toHaveBeenCalledWith(
+      expect.objectContaining({ phase: "error", error: "boom", reason: "ACP_TURN_FAILED" }),
+    );
+  });
+
   it("enforces acp.maxConcurrentSessions during initializeSession", async () => {
     const runtimeState = createRuntime();
     hoisted.requireAcpRuntimeBackendMock.mockReturnValue({
@@ -532,6 +602,13 @@ describe("AcpSessionManager", () => {
           handle: expect.objectContaining({
             sessionKey: "agent:codex:acp:session-a",
           }),
+        }),
+      );
+      expect(hoisted.emitAcpLifecycleEventMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          phase: "stale_timeout",
+          sessionKey: "agent:codex:acp:session-a",
+          reason: "idle-evicted",
         }),
       );
     } finally {

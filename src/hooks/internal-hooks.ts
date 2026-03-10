@@ -10,7 +10,45 @@ import type { CliDeps } from "../cli/deps.js";
 import type { OpenClawConfig } from "../config/config.js";
 import { createSubsystemLogger } from "../logging/subsystem.js";
 
-export type InternalHookEventType = "command" | "session" | "agent" | "gateway" | "message";
+export type InternalHookEventType = "command" | "session" | "agent" | "gateway" | "message" | "acp";
+
+export type AcpLifecyclePhase =
+  | "session_started"
+  | "turn_started"
+  | "turn_completed"
+  | "task_completed"
+  | "error"
+  | "stale_timeout";
+
+export type AcpLifecycleHookOrigin = {
+  channel?: string;
+  to?: string;
+  accountId?: string;
+  threadId?: string | number;
+  parentTo?: string;
+  parentConversationId?: string;
+};
+
+export type AcpLifecycleHookContext = {
+  phase: AcpLifecyclePhase;
+  cfg?: OpenClawConfig;
+  agentId?: string;
+  backend?: string;
+  requestId?: string;
+  mode?: string;
+  durationMs?: number;
+  stopReason?: string;
+  error?: string;
+  reason?: string;
+  source?: string;
+  origin?: AcpLifecycleHookOrigin;
+};
+
+export type AcpLifecycleHookEvent = InternalHookEvent & {
+  type: "acp";
+  action: "lifecycle";
+  context: AcpLifecycleHookContext;
+};
 
 export type AgentBootstrapHookContext = {
   workspaceDir: string;
@@ -281,4 +319,15 @@ export function isMessageSentEvent(event: InternalHookEvent): event is MessageSe
     typeof context.channelId === "string" &&
     typeof context.success === "boolean"
   );
+}
+
+export function isAcpLifecycleEvent(event: InternalHookEvent): event is AcpLifecycleHookEvent {
+  if (event.type !== "acp" || event.action !== "lifecycle") {
+    return false;
+  }
+  const context = event.context as Partial<AcpLifecycleHookContext> | null;
+  if (!context || typeof context !== "object") {
+    return false;
+  }
+  return typeof context.phase === "string" && context.phase.trim().length > 0;
 }

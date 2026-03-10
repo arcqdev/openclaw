@@ -4,6 +4,7 @@ import {
   cleanupFailedAcpSpawn,
   type AcpSpawnRuntimeCloseHandle,
 } from "../acp/control-plane/spawn.js";
+import { emitAcpLifecycleEvent } from "../acp/lifecycle-hooks.js";
 import { isAcpEnabledByPolicy, resolveAcpAgentPolicyError } from "../acp/policy.js";
 import {
   resolveAcpSessionCwd,
@@ -286,6 +287,7 @@ export async function spawnAcpDirect(
   let binding: SessionBindingRecord | null = null;
   let sessionCreated = false;
   let initializedRuntime: AcpSpawnRuntimeCloseHandle | undefined;
+  let initializedBackend: string | undefined;
   try {
     await callGateway({
       method: "sessions.patch",
@@ -308,6 +310,7 @@ export async function spawnAcpDirect(
       runtime: initialized.runtime,
       handle: initialized.handle,
     };
+    initializedBackend = initialized.handle.backend || initialized.meta.backend;
 
     if (preparedBinding) {
       binding = await bindingService.bind({
@@ -373,6 +376,16 @@ export async function spawnAcpDirect(
     accountId: ctx.agentAccountId,
     to: ctx.agentTo,
     threadId: ctx.agentThreadId,
+  });
+  await emitAcpLifecycleEvent({
+    cfg,
+    sessionKey,
+    phase: "session_started",
+    agentId: targetAgentId,
+    backend: initializedBackend,
+    mode: runtimeMode,
+    source: "agents.acp-spawn",
+    origin: requesterOrigin,
   });
   // For thread-bound ACP spawns, force bootstrap delivery to the new child thread.
   const boundThreadIdRaw = binding?.conversation.conversationId;

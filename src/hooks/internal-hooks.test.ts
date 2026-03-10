@@ -3,6 +3,7 @@ import {
   clearInternalHooks,
   createInternalHookEvent,
   getRegisteredEventKeys,
+  isAcpLifecycleEvent,
   isAgentBootstrapEvent,
   isGatewayStartupEvent,
   isMessageReceivedEvent,
@@ -10,6 +11,7 @@ import {
   registerInternalHook,
   triggerInternalHook,
   unregisterInternalHook,
+  type AcpLifecycleHookContext,
   type AgentBootstrapHookContext,
   type GatewayStartupHookContext,
   type MessageReceivedHookContext,
@@ -335,6 +337,24 @@ describe("hooks", () => {
       }
       expect(isMessageReceivedEvent(missingReceivedContext)).toBe(false);
       expect(isMessageSentEvent(missingSentContext)).toBe(false);
+    });
+  });
+
+  describe("ACP lifecycle hooks", () => {
+    it("recognizes acp:lifecycle events with a phase", () => {
+      const event = createInternalHookEvent("acp", "lifecycle", "test-session", {
+        phase: "turn_started",
+      } satisfies AcpLifecycleHookContext);
+
+      expect(isAcpLifecycleEvent(event)).toBe(true);
+    });
+
+    it("rejects malformed acp:lifecycle events", () => {
+      const event = createInternalHookEvent("acp", "lifecycle", "test-session", {
+        agentId: "codex",
+      });
+
+      expect(isAcpLifecycleEvent(event)).toBe(false);
     });
   });
 
